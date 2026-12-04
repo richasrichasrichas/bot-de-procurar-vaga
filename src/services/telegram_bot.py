@@ -1,48 +1,63 @@
 # src/services/telegram_bot.py
-import time
-from telegram import Bot, Update
-from telegram.ext import Updater, CommandHandler, CallbackContext
-from .oob_checker_checkerer_checkerunction is_job_up is in src/services/job_checker.py
+"""Sends job-alert notifications to a Telegram chat.
 
-# Telegram Bot Token
-TELEGRAM_BOT_TOKEN = 'YOUR_BOT_TOKEN'
+Uses Telegram's plain HTTP Bot API via `requests` instead of a heavier
+wrapper library, so there's one less dependency to keep in sync.
+"""
+import logging
+import os
+from typing import Optional
 
-# Chat ID to send notifications
-CHAT_ID = 'YOUR_CHAT_ID'
+import requests
 
-# Function to send notification to the user
-def send_notification(bot, chat_id, message):
-    bot.send_message(chat_id=chat_id, text=message)
+logger = logging.getLogger(__name__)
 
-# Callback function to check for new job applications
-def check_new_job_applications(context: CallbackContext):
-    if is_job_up():
-        message = """
-Job title
-Seniority
-Company
-Main tech stack(Up to 4 technologies)
-Secondary tech stack(Unlimited)
-Glassdoor salary estimative
-Job link
-""" + time() + " - New job application found!"
-        send_notification(Bot(TELEGRAM_BOT_TOKEN), CHAT_ID, message)
-  
-# Telegram Bot setup
-def start(update: Update, context: CallbackContext):
-    update.message.reply_text('Hello! I will notify you about new job applications')
+TELEGRAM_API_URL = "https://api.telegram.org/bot{token}/sendMessage"
 
-def main():
-    updater = Updater(TELEGRAM_BOT_TOKEN, use_context=True)
 
-    dp = updater.dispatcher
-    dp.add_handler(CommandHandler('start', start))
+def format_job_message(job: dict) -> str:
+    return (
+        "\U0001F4CC Nova vaga encontrada!\n\n"
+        f"Título: {job.get('title', 'N/A')}\n"
+        f"Empresa: {job.get('company', 'N/A')}\n"
+        f"Local: {job.get('location', 'N/A')}\n"
+        f"Fonte: {job.get('source', 'N/A')}\n"
+        f"Link: {job.get('link', 'N/A')}"
+    )
 
-    # Set a job to check for new job applications every 3600 seconds (1 hour)
-    dp.job_queue.run_repeating(check_new_job_applications, interval=3600, context=updater)
 
-    updater.start_polling()
-    updater.idle()
+def send_notification(
+    message: str, token: Optional[str] = None, chat_id: Optional[str] = None
+) -> bool:
+    """Sends `message` to the configured Telegram chat.
 
-if __name__ == '__main__':
-    main()
+    Token/chat_id can be passed explicitly (useful for tests) or read from
+    the TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID environment variables.
+    Returns True on success, False otherwise (never raises).
+    """
+    token = token or os.environ.get("TELEGRAM_BOT_TOKEN")
+    chat_id = chat_id or os.environ.get("TELEGRAM_CHAT_ID")
+
+    if not token or not chat_id:
+        logger.error("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not configured; skipping send.")
+        return False
+
+    url = TELEGRAM_API_URL.format(token=token)
+    try:
+        response = requests.post(
+            url, data={"chat_id": chat_id, "text": message}, timeout=10
+        )
+        response.raise_for_status()
+        return True
+    except requests.RequestException as exc:
+        logger.error("Failed to send Telegram notification: %s", exc)
+        return False
+
+
+def notify_new_jobs(jobs: list, token: Optional[str] = None, chat_id: Optional[str] = None) -> int:
+    """Sends one notification per job in `jobs`. Returns how many succeeded."""
+    sent = 0
+    for job in jobs:
+        if send_notification(format_job_message(job), token=token, chat_id=chat_id):
+            sent += 1
+    return sent

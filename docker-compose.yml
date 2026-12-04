@@ -1,0 +1,11 @@
+version: "3.8"
+
+services:
+  bot-de-procurar-vaga:
+    build: .
+    container_name: bot-de-procurar-vaga
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
